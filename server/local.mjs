@@ -2,7 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {mkdir,readFile,writeFile,stat} from 'node:fs/promises';
 import {handleApi,scheduledCare} from './api.js';
@@ -37,7 +37,14 @@ const BUCKET={
   async put(key,body,options={}){const file=photoPath(key);const bytes=body instanceof ArrayBuffer?new Uint8Array(body):body instanceof Uint8Array?body:new Uint8Array(await new Response(body).arrayBuffer());await writeFile(file,bytes);await writeFile(file+'.json',JSON.stringify(options));return {key}},
   async get(key){try{const f=photoPath(key),meta=JSON.parse(await readFile(f+'.json','utf8')),bytes=await readFile(f);return {key,body:bytes,size:bytes.length,...meta,writeHttpMetadata(headers){Object.entries(meta.httpMetadata||{}).forEach(([k,v])=>headers.set(k==='contentType'?'Content-Type':k,v))},arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}}catch(err){if(err.code==='ENOENT')return null;throw err}},
 };
-const env={...process.env,DB,BUCKET,LOCAL_KINWELL:true};
+const loginFile=path.join(dataPath,'caregiver-access.key');
+let localSecret=process.env.KINWELL_LOGIN_SECRET;
+if(!localSecret){
+  try{await writeFile(loginFile,randomBytes(32).toString('base64url'),{flag:'wx',mode:0o600})}catch(error){if(error.code!=='EEXIST')throw error}
+  localSecret=(await readFile(loginFile,'utf8')).trim();
+}
+if(localSecret.length<24)throw Error('Kinwell requires a caregiver access key of at least 24 characters.');
+const env={...process.env,DB,BUCKET,LOCAL_KINWELL:true,KINWELL_LOGIN_SECRET:localSecret};
 const context={waitUntil(p){Promise.resolve(p).catch(err=>console.error('Background job failed:',err.name))}};
 const port=Number(process.env.PORT||4317);
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
@@ -50,12 +57,12 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname.startsWith('/api/')){
       const headers=new Headers();
       for(const [key,val] of Object.entries(req.headers))if(!key.startsWith('oai-authenticated-')&&val)headers.set(key,Array.isArray(val)?val.join(','):val);
-      headers.set('oai-authenticated-user-id','loopback-caregiver');headers.set('oai-authenticated-user-full-name','Caregiver');
+
       const ac=new AbortController();res.on('close',()=>ac.abort());
       let body;if(!['GET','HEAD'].includes(req.method)){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>4*1024*1024+8192){res.writeHead(413).end();return}chunks.push(chunk)}body=Buffer.concat(chunks)}
       const request=new Request(url,{method:req.method,headers,body,signal:ac.signal});
       const result=await handleApi(request,env,context);
-      res.writeHead(result.status,Object.fromEntries(result.headers));res.flushHeaders();
+      const headersOut=Object.fromEntries(result.headers);const cookies=result.headers.getSetCookie();if(cookies.length)headersOut['set-cookie']=cookies;res.writeHead(result.status,headersOut);res.flushHeaders();
       if(!result.body){res.end();return}
       const output=Readable.fromWeb(result.body);res.on('close',()=>output.destroy());output.on('error',()=>res.destroy());output.pipe(res);return;
     }

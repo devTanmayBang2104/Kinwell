@@ -10,7 +10,7 @@ Install Node.js 22.13 or later. Extract the entire ZIP. On Windows, double-click
 node server/local.mjs
 ```
 
-Open **http://127.0.0.1:4317**. The standalone server uses Node’s built-in SQLite module and the libraries included under `public/vendor`. It needs no npm installation. Leave the server running for scheduled reminders. The local listener accepts only loopback traffic and treats the local computer as the caregiver’s trusted device. Use the hosted implementation for different devices.
+Open **http://127.0.0.1:4317**. The standalone server uses Node’s built-in SQLite module and the libraries included under `public/vendor`. It needs no npm installation. Leave the server running for scheduled reminders. The local listener accepts only loopback traffic. Sign in with the random access key generated in .kinwell/caregiver-access.key, or set KINWELL_LOGIN_SECRET to a high-entropy value of at least 24 characters. Protect the local data directory using your operating-system account permissions. Caregiver login lasts eight hours. Signed 15-minute JWT cookies renew through an active login or patient pairing. Hosted caregivers use the platform sign-in. Use the hosted implementation for different devices.
 
 Local records, pairing sessions and photos are stored under `.kinwell/`. You can change the data folder with `KINWELL_DATA` and the listening port with `PORT`. Back up the data folder with the server stopped. Never expose the loopback development server through a public tunnel.
 

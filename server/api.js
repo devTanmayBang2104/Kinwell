@@ -1,3 +1,4 @@
+import {authorize,session,localLogin,logout} from './auth.js';
 import {handleCore,tick,listPendingDeliveries,recordDelivery,patientExists} from './engine.js';
 import {pushApi,dispatchPush} from './push.js';
 import {handleHelpers,sendCaregiverNotification} from './helpers.js';
@@ -5,19 +6,6 @@ import {handleHelpers,sendCaregiverNotification} from './helpers.js';
 const json=(value,status=200,extra={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store',...extra}});
 const token=()=>crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
-function cookie(request){return (request.headers.get('cookie')||'').match(/(?:^|;\s*)kw_patient=([0-9a-f]{64})(?:;|$)/)?.[1];}
-async function identity(request,env){
-  const device=cookie(request);
-  if(device){
-    const session=await env.DB.prepare('SELECT household_id, patient_id FROM kw_devices WHERE hash=? AND expires_at>?').bind(await digest(device),Date.now()).first();
-    if(session)return {role:'patient',householdId:session.household_id,patientId:session.patient_id,memberId:session.patient_id,displayName:'Patient'};
-  }
-  const userId=request.headers.get('oai-authenticated-user-id');
-  if(!userId)return null;
-  let displayName=request.headers.get('oai-authenticated-user-full-name')||'Caregiver';
-  if(request.headers.get('oai-authenticated-user-full-name-encoding')==='percent-encoded-utf-8'){try{displayName=decodeURIComponent(displayName)}catch{}}
-  return {role:'caregiver',householdId:'family-'+(await digest(userId)).slice(0,32),displayName};
-}
 async function pair(request,env){
   const body=await request.json();
   if(!/^[a-f0-9]{64}$/.test(body.token||''))return json({error:'This pairing link is invalid.'},400);
@@ -37,10 +25,14 @@ async function api(request,env,ctx){
     if(!['/api/scan','/api/photo'].includes(path)&&!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||''))return json({error:'JSON body required.'},415);
   }
   if(path==='/api/pair'&&request.method==='POST')return pair(request,env);
-  const auth=await identity(request,env);
+  if(path==='/api/auth/login'&&request.method==='POST')return localLogin(request,env);
+  if(path==='/api/auth/logout'&&request.method==='POST')return logout(request,env);
+  if(path==='/api/session'&&request.method==='GET')return session(request,env);
+  const auth=await authorize(request,env);
   if(!auth)return json({error:'Sign in to open your care workspace.'},401);
+  if(path==='/api/events')auth.stillAuthorized=async()=>Boolean(await authorize(request,env));
   if(path.startsWith('/api/push/'))return pushApi(request,env,auth);
-  if(path==='/api/session')return json({role:auth.role,patientId:auth.patientId||null,displayName:auth.displayName,local:!!env.LOCAL_KINWELL});
+
   if(path==='/api/invite'&&request.method==='POST'){
     if(auth.role!=='caregiver')return json({error:'Caregiver access required.'},403);
     const {patientId}=await request.json();
