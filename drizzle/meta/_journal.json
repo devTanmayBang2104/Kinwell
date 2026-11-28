@@ -15,6 +15,13 @@
       "when": 1795890671327,
       "tag": "0001_jwt",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795890955937,
+      "tag": "0002_accounts",
+      "breakpoints": true
     }
   ]
 }

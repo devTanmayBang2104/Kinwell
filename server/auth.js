@@ -12,18 +12,12 @@ async function signingKey(env){
   return Uint8Array.from(row.secret.match(/../g),s=>parseInt(s,16));
 }
 async function source(req,env){
-  const device=cookie(req,'kw_patient');
-  if(device){
-    if(!/^[a-f0-9]{64}$/.test(device))return null;
-    const sid=await hash(device);
-    const row=await env.DB.prepare('SELECT household_id,patient_id,expires_at FROM kw_devices WHERE hash=? AND expires_at>?').bind(sid,Date.now()).first();
-    if(!row||(!row.patient_id&&!env.LOCAL_KINWELL))return null;
-    return {sid,role:row.patient_id?'patient':'caregiver',householdId:row.household_id,patientId:row.patient_id||null,memberId:row.patient_id||null,displayName:row.patient_id?'Patient':'Caregiver',expires:Math.floor(row.expires_at/1000)};
-  }
-  const user=req.headers.get('oai-authenticated-user-id');
-  if(env.LOCAL_KINWELL||!user)return null;
-  const digest=await hash(user);
-  return {sid:'sso-'+digest,role:'caregiver',householdId:'family-'+digest.slice(0,32),displayName:req.headers.get('oai-authenticated-user-full-name')||'Caregiver'};
+  const grant=cookie(req,'kw_login');
+  if(!grant||!/^[a-f0-9]{64}$/.test(grant))return null;
+  const sid=await hash(grant);
+  const row=await env.DB.prepare('SELECT a.id,a.name,a.role,a.household_id,a.patient_id,l.expires_at FROM kw_logins l JOIN kw_accounts a ON a.id=l.account_id WHERE l.hash=? AND l.expires_at>?').bind(sid,Date.now()).first();
+  if(!row)return null;
+  return {sid,accountId:row.id,displayName:row.name,role:row.role,householdId:row.household_id,patientId:row.patient_id,memberId:row.patient_id,expires:Math.floor(row.expires_at/1000)};
 }
 export async function session(req,env){
   const auth=await source(req,env);
@@ -38,16 +32,51 @@ export async function authorize(req,env){
   try{claims=(await jwtVerify(jwt,key,{issuer,audience,typ:'JWT',algorithms:['HS256'],requiredClaims:['sub','iat','exp','role'],maxTokenAge:'15m'})).payload}catch{return null}
   const auth=await source(req,env);return auth&&auth.sid===claims.sub&&auth.role===claims.role?auth:null;
 }
-export async function localLogin(req,env){
-  if(!env.LOCAL_KINWELL)return json({error:'Use hosted sign-in.'},403);
-  const {password}=await req.json();if(typeof password!=='string'||password.length>1024||!env.KINWELL_LOGIN_SECRET)return json({error:'Invalid access key.'},401);
-  const expected=await hash(env.KINWELL_LOGIN_SECRET),actual=await hash(password);let diff=0;for(let i=0;i<expected.length;i++)diff|=expected.charCodeAt(i)^actual.charCodeAt(i);
-  if(diff)return json({error:'Invalid access key.'},401);
-  const secret=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
-  await env.DB.prepare('INSERT INTO kw_devices(hash,household_id,patient_id,expires_at) VALUES (?,?,?,?)').bind(await hash(secret),'family-'+(await hash('loopback-caregiver')).slice(0,32),'',Date.now()+8*3600000).run();
-  return json({ok:true},200,{'Set-Cookie':setCookie(req,'kw_patient',secret,28800)});
+const random=()=>crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
+async function passwordHash(password,salt){
+  const key=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode(salt),iterations:100000,hash:'SHA-256'},key,256);
+  return Array.from(new Uint8Array(bits),b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function bounded(env,bucket,max){
+  const window=Math.floor(Date.now()/600000);
+  const row=await env.DB.prepare('INSERT INTO kw_attempts(bucket,window,count) VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET count=CASE WHEN window=excluded.window THEN count+1 ELSE 1 END,window=excluded.window RETURNING count').bind(await hash(bucket),window).first();
+  return row.count<=max;
+}
+export async function accountLogin(req,env,register){
+  const body=await req.json(),email=String(body.email||'').trim().toLowerCase(),password=body.password;
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||typeof password!=='string'||password.length>256)return json({error:'Enter a valid email and password.'},400);
+  const ip=req.headers.get('cf-connecting-ip')||'local';
+  if(!await bounded(env,'ip:'+ip,100)||!await bounded(env,'account:'+email,20))return json({error:'Too many attempts. Try again in ten minutes.'},429);
+  let account;
+  if(register){
+    const name=String(body.name||'').trim(),role=body.role;
+    if(!name||name.length>80||!['caregiver','patient'].includes(role)||password.length<12)return json({error:'Enter your name, choose a role and use a password of at least 12 characters.'},400);
+    const id=crypto.randomUUID(),salt=random(),digest=await passwordHash(password,salt);
+    const result=await env.DB.prepare('INSERT OR IGNORE INTO kw_accounts(id,email,name,role,salt,password_hash,household_id) VALUES (?,?,?,?,?,?,?)').bind(id,email,name,role,salt,digest,role==='caregiver'?'family-'+id:null).run();
+    if(!result.meta.changes)return json({error:'Unable to register this email. Try signing in.'},409);
+    account={id};
+  }else{
+    account=await env.DB.prepare('SELECT id,salt,password_hash FROM kw_accounts WHERE email=?').bind(email).first();
+    const digest=await passwordHash(password,account?.salt||'kinwell-missing-account'),expected=account?.password_hash||'0'.repeat(64);
+    let mismatch=0;for(let i=0;i<64;i++)mismatch|=digest.charCodeAt(i)^expected.charCodeAt(i);
+    if(!account||mismatch)return json({error:'Incorrect email or password.'},401);
+  }
+  const grant=random();await env.DB.prepare('INSERT INTO kw_logins(hash,account_id,expires_at) VALUES (?,?,?)').bind(await hash(grant),account.id,Date.now()+8*3600000).run();
+  return json({ok:true},200,{'Set-Cookie':setCookie(req,'kw_login',grant,28800)});
+}
+export async function connectPatient(req,env,auth){
+  if(auth.role!=='patient')return json({error:'Sign in with a patient account to accept this invitation.'},403);
+  if(auth.patientId)return json({error:'This account is already connected to a patient profile.'},409);
+  const {token}=await req.json();if(typeof token!=='string'||!/^[0-9a-f]{64}$/.test(token))return json({error:'Invalid invitation link.'},400);
+  const invite=await hash(token),now=Date.now();
+  const [result]=await env.DB.batch([
+    env.DB.prepare('UPDATE OR IGNORE kw_accounts SET (household_id,patient_id)=(SELECT household_id,patient_id FROM kw_invitations WHERE hash=?) WHERE id=? AND role=? AND patient_id IS NULL AND EXISTS(SELECT 1 FROM kw_invitations WHERE hash=? AND expires_at>?)').bind(invite,auth.accountId,'patient',invite,now),
+    env.DB.prepare('DELETE FROM kw_invitations WHERE hash=? AND EXISTS(SELECT 1 FROM kw_accounts a WHERE a.id=? AND a.household_id=kw_invitations.household_id AND a.patient_id=kw_invitations.patient_id)').bind(invite,auth.accountId)
+  ]);
+  return result.meta.changes?json({ok:true}):json({error:'Invitation expired, already used, or profile already connected.'},409);
 }
 export async function logout(req,env){
-  const grant=cookie(req,'kw_patient');if(grant)await env.DB.prepare('DELETE FROM kw_devices WHERE hash=?').bind(await hash(grant)).run();
-  const res=json({ok:true});for(const name of ['kw_patient','kw_access'])res.headers.append('Set-Cookie',setCookie(req,name,'',0));return res;
+  const grant=cookie(req,'kw_login');if(grant)await env.DB.prepare('DELETE FROM kw_logins WHERE hash=?').bind(await hash(grant)).run();
+  const res=json({ok:true});for(const name of ['kw_login','kw_access','kw_patient'])res.headers.append('Set-Cookie',setCookie(req,name,'',0));return res;
 }

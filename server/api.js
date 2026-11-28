@@ -1,4 +1,4 @@
-import {authorize,session,localLogin,logout} from './auth.js';
+import {authorize,session,accountLogin,connectPatient,logout} from './auth.js';
 import {handleCore,tick,listPendingDeliveries,recordDelivery,patientExists} from './engine.js';
 import {pushApi,dispatchPush} from './push.js';
 import {handleHelpers,sendCaregiverNotification} from './helpers.js';
@@ -6,17 +6,6 @@ import {handleHelpers,sendCaregiverNotification} from './helpers.js';
 const json=(value,status=200,extra={})=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store',...extra}});
 const token=()=>crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
-async function pair(request,env){
-  const body=await request.json();
-  if(!/^[a-f0-9]{64}$/.test(body.token||''))return json({error:'This pairing link is invalid.'},400);
-  const pass=await digest(body.token), now=Date.now(), sessionToken=token(),sessionHash=await digest(sessionToken);
-  const results=await env.DB.batch([
-    env.DB.prepare('INSERT INTO kw_devices(hash,household_id,patient_id,expires_at) SELECT ?,household_id,patient_id,? FROM kw_invitations WHERE hash=? AND expires_at>?').bind(sessionHash,now+30*86400000,pass,now),
-    env.DB.prepare('DELETE FROM kw_invitations WHERE hash=?').bind(pass)
-  ]);
-  if(!results[0].meta.changes)return json({error:'This link has expired or was already used. Ask your caregiver for a new link.'},410);
-  return json({ok:true},200,{'Set-Cookie':'kw_patient='+sessionToken+'; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict'+(new URL(request.url).protocol==='https:'?'; Secure':'')});
-}
 async function api(request,env,ctx){
   const url=new URL(request.url), path=url.pathname;
   if(!['GET','HEAD','POST'].includes(request.method))return json({error:'Method unavailable'},405);
@@ -24,12 +13,14 @@ async function api(request,env,ctx){
     if(request.headers.get('sec-fetch-site')==='cross-site'||(request.headers.has('origin')&&request.headers.get('origin')!==url.origin))return json({error:'Cross-site request rejected.'},403);
     if(!['/api/scan','/api/photo'].includes(path)&&!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||''))return json({error:'JSON body required.'},415);
   }
-  if(path==='/api/pair'&&request.method==='POST')return pair(request,env);
-  if(path==='/api/auth/login'&&request.method==='POST')return localLogin(request,env);
+  if(path==='/api/auth/register'&&request.method==='POST')return accountLogin(request,env,true);
+  if(path==='/api/auth/login'&&request.method==='POST')return accountLogin(request,env,false);
   if(path==='/api/auth/logout'&&request.method==='POST')return logout(request,env);
   if(path==='/api/session'&&request.method==='GET')return session(request,env);
   const auth=await authorize(request,env);
   if(!auth)return json({error:'Sign in to open your care workspace.'},401);
+  if(path==='/api/pair'&&request.method==='POST')return connectPatient(request,env,auth);
+  if(!auth.householdId)return json({error:'Connect to a caregiver first.'},403);
   if(path==='/api/events')auth.stillAuthorized=async()=>Boolean(await authorize(request,env));
   if(path.startsWith('/api/push/'))return pushApi(request,env,auth);
 

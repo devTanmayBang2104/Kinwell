@@ -1,3 +1,4 @@
+import {accountForm,connectionForm} from './accounts.js';
 import {icon,mark} from './icons.js';
 import {renderView,openMedication,openDose} from './views.js';
 import {drawOverview,drawTimeline} from './overview.js';
@@ -58,7 +59,7 @@ function draw(){
   else renderView(page,mount,app);
   document.title=current+' · Kinwell';
   root.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>navigate(b.dataset.nav));
-  const exitButton=document.createElement('button');exitButton.className='text-action';exitButton.textContent='Sign out';root.querySelector('.top-actions').append(exitButton);exitButton.onclick=async()=>{await api('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});location.assign(!session.local&&!roleRestricted?'/signout-with-chatgpt':'/')};
+  const exitButton=document.createElement('button');exitButton.className='text-action';exitButton.textContent='Sign out';root.querySelector('.top-actions').append(exitButton);exitButton.onclick=async()=>{await api('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});location.assign('/')};
   root.querySelector('[data-add]')?.addEventListener('click',()=>openMedication(app));
   root.querySelector('[data-menu]')?.addEventListener('click',()=>{mobile=true;root.querySelector('.layout').classList.add('mobile-open')});
   root.querySelector('[data-dismiss-menu]')?.addEventListener('click',()=>{mobile=false;root.querySelector('.layout').classList.remove('mobile-open')});
@@ -76,17 +77,14 @@ function connect(){
 }
 async function boot(){
   try{
-    if(location.hash.startsWith('#pair=')){
-      const token=location.hash.slice(6);history.replaceState(null,'','#patient');await api('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
-    }
-    Object.assign(session,await api('/api/session')); setInterval(()=>api('/api/session').catch(err=>{if(err.status===401)location.reload()}),600000);app.role=session.role;await refresh(false);
+    Object.assign(session,await api('/api/session')); setInterval(()=>api('/api/session').catch(err=>{if(err.status===401)location.reload()}),600000);app.role=session.role;if(session.role==='patient'&&!session.patientId){connectionForm(root,mark,api);return}await refresh(false);
     page=session.role==='patient'?'patient':(Object.hasOwn(titles,location.hash.slice(1))?location.hash.slice(1):'overview');
     draw();connect();
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh().catch(()=>{})});
     setInterval(()=>{if(document.visibilityState==='visible')refresh().catch(()=>{})},60000);
     window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));
   }catch(err){
-    if(err.status===401&&err.local){root.innerHTML='<main class="boot"><div class="brand">'+mark+'Kinwell</div><h1>Caregiver sign-in</h1><form class="settings-form panel"><label>Local access key<input type="password" autocomplete="current-password" required></label><small>Find your key in .kinwell/caregiver-access.key inside the project folder, or use the key set by your administrator.</small><button class="primary">Sign in</button><output aria-live="polite"></output></form></main>';const f=root.querySelector('form');f.onsubmit=async ev=>{ev.preventDefault();try{await api('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:f.querySelector('input').value})});location.reload()}catch(error){f.querySelector('output').textContent=error.message}};return}
+    if(err.status===401){accountForm(root,mark,api);return}
     root.innerHTML='<main class="boot"><div class="brand">'+mark+'Kinwell</div><h1>'+ (err.status===401?'Open your care workspace':'Workspace unavailable')+'</h1><p>'+e(err.message)+'</p>'+(err.status===401?'<a class="primary" target="_top" href="/signin-with-chatgpt?return_to=%2F">Sign in with ChatGPT</a>':'<button class="primary" onclick="location.reload()">Try again</button>')+'</main>';
   }
 }

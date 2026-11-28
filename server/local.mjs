@@ -37,14 +37,7 @@ const BUCKET={
   async put(key,body,options={}){const file=photoPath(key);const bytes=body instanceof ArrayBuffer?new Uint8Array(body):body instanceof Uint8Array?body:new Uint8Array(await new Response(body).arrayBuffer());await writeFile(file,bytes);await writeFile(file+'.json',JSON.stringify(options));return {key}},
   async get(key){try{const f=photoPath(key),meta=JSON.parse(await readFile(f+'.json','utf8')),bytes=await readFile(f);return {key,body:bytes,size:bytes.length,...meta,writeHttpMetadata(headers){Object.entries(meta.httpMetadata||{}).forEach(([k,v])=>headers.set(k==='contentType'?'Content-Type':k,v))},arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}}catch(err){if(err.code==='ENOENT')return null;throw err}},
 };
-const loginFile=path.join(dataPath,'caregiver-access.key');
-let localSecret=process.env.KINWELL_LOGIN_SECRET;
-if(!localSecret){
-  try{await writeFile(loginFile,randomBytes(32).toString('base64url'),{flag:'wx',mode:0o600})}catch(error){if(error.code!=='EEXIST')throw error}
-  localSecret=(await readFile(loginFile,'utf8')).trim();
-}
-if(localSecret.length<24)throw Error('Kinwell requires a caregiver access key of at least 24 characters.');
-const env={...process.env,DB,BUCKET,LOCAL_KINWELL:true,KINWELL_LOGIN_SECRET:localSecret};
+const env={...process.env,DB,BUCKET,LOCAL_KINWELL:true};
 const context={waitUntil(p){Promise.resolve(p).catch(err=>console.error('Background job failed:',err.name))}};
 const port=Number(process.env.PORT||4317);
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
