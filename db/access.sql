@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS kw_invitations(hash TEXT PRIMARY KEY, household_id TEXT NOT NULL, patient_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS kw_devices(hash TEXT PRIMARY KEY, household_id TEXT NOT NULL, patient_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
