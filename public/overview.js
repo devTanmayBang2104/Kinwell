@@ -47,6 +47,10 @@ export function drawOverview(mount,app,syncBadge){
   '<div class="overview-grid"><div class="left-stack"><div id="overview-timeline"></div></div><aside class="side-stack"><section class="panel circle-card"><div class="section-title"><div class="title-icon mint">'+icon('users',18)+'</div><h2>Care circle</h2></div>'+circles+'<button class="text-action" data-nav="patients">Manage care circle '+icon('right',14)+'</button></section>'+
   '<section class="panel attention"><div class="section-title"><div class="title-icon peach">'+icon('bell',18)+'</div><h2>Needs attention</h2></div>'+(attention.length?attention.map(a=>'<button class="alert-row" data-nav="alerts"><i class="alert-dot '+(a.severity==='critical'?'urgent':'')+'"></i><span><strong>'+esc(a.title)+'</strong><small>'+esc(a.message)+'</small></span></button>').join(''):'<div class="quiet">'+icon('circlecheck',18)+'No unread alerts.</div>')+'<button class="text-action" data-nav="alerts">View alerts '+icon('right',14)+'</button></section></aside></div>';
   mount.querySelector('[data-focus-dose]')?.addEventListener('click',()=>app.openDose(next));
+  const pending=(s.journal||[]).filter(note=>note.role==='patient'&&!note.ack).length;
+  const journal=document.createElement('button');journal.dataset.nav='journal';
+  journal.innerHTML=icon('file',16)+(pending?'<b>'+pending+'</b> unread care notes':'Care journal');
+  mount.querySelector('.summary-strip').append(journal);
   drawTimeline(mount.querySelector('#overview-timeline'),app,false,syncBadge);
   mount.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>{app.patientId=b.dataset.person;app.navigate('timeline')});
 }
@@ -63,6 +67,17 @@ export function drawTimeline(mount,app,full=false,syncBadge=()=>''){
   }).join('');
   mount.innerHTML='<section class="panel timeline-card"><div class="timeline-top"><div class="section-title"><div class="title-icon mint">'+icon('calendar',18)+'</div><h2>'+(full?'Scheduled doses':'Dose timeline')+'</h2></div>'+syncBadge()+'</div><div class="timeline-tools"><div class="day-picker"><button data-shift="-1" aria-label="Previous day" '+(day<=dayOffset(today,-29)?'disabled':'')+'>'+icon('left',15)+'</button><span>'+esc(dayLabel)+'</span><button data-shift="1" aria-label="Next day" '+(day>=dayOffset(today,1)?'disabled':'')+'>'+icon('right',15)+'</button></div><div class="filter-row"><label class="compact-select">'+icon('users',14)+'<select id="member-filter" aria-label="Filter by person"><option value="">All members</option>'+s.patients.map(personOption).join('')+'</select>'+icon('chevron',12)+'</label>'+(full?'<label class="compact-select"><select id="status-filter" aria-label="Dose status"><option value="all">All statuses</option>'+Object.entries(statuses).map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select>'+icon('chevron',12)+'</label>':'')+'</div></div>'+
   '<div class="dose-table"><div class="dose-labels" aria-hidden="true"><span>Time</span><span>Medication</span><span>Member</span><span>Status</span></div>'+ (htmlRows||'<div class="empty-doses">'+icon('calendar',24)+'<p>No doses match this date and filter.</p></div>')+'</div>'+(!full?'<div class="timeline-foot"><span>'+doses.length+' scheduled '+(doses.length===1?'dose':'doses')+'</span><button class="text-action" data-nav="timeline">Full timeline '+icon('right',14)+'</button></div>':'')+'</section>';
+  if(full){
+    const start = day<dayOffset(today,-24)?dayOffset(today,-29):dayOffset(day,-5);
+    const ribbon=document.createElement('div');ribbon.className='date-ribbon';ribbon.setAttribute('aria-label','Select timeline day');
+    for(let i=0;i<7;i++){
+      const key=dayOffset(start,i),d=new Date(key+'T12:00:00Z'),button=document.createElement('button');
+      button.setAttribute('aria-pressed',String(day===key));button.setAttribute('aria-label',key);
+      button.innerHTML='<small>'+new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'}).format(d)+'</small><strong>'+d.getUTCDate()+'</strong>';
+      button.disabled=key>dayOffset(today,1);button.onclick=()=>app.setDay(key);ribbon.append(button);
+    }
+    mount.querySelector('.dose-table').before(ribbon);
+  }
   mount.querySelectorAll('[data-shift]').forEach(b=>b.onclick=()=>app.setDay(dayOffset(day,Number(b.dataset.shift))));
   const select=mount.querySelector('#member-filter');select.value=app.patientId||'';select.onchange=()=>{app.patientId=select.value||null;app.render()};
   const status=mount.querySelector('#status-filter');if(status){status.value=app.doseFilter;status.onchange=()=>app.setDoseFilter(status.value)}

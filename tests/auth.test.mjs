@@ -38,6 +38,17 @@ test('caregiver and patient JWT lifecycle',async()=>{
     assert.equal((await api('state',pg+'; '+access)).status,401);
     assert.deepEqual((await(await api('state',patient)).json()).patients.map(p=>p.id),[patientId]);
     assert.equal((await api('invite',patient,{patientId})).status,403);
+    const note={type:'addNote',patientId,category:'Refill',body:'Refill collected.',requestId:crypto.randomUUID()};
+    for(let i=0;i<2;i++)assert.equal((await api('action',caregiver,note)).status,200);
+    const notes=(await(await api('state',patient)).json()).journal;
+    assert.equal(notes.length,1);assert.equal(notes[0].role,'caregiver');
+    assert.equal((await api('action',caregiver,{type:'ackNote',noteId:note.requestId})).status,400);
+    assert.equal((await api('action',patient,{type:'ackNote',noteId:note.requestId})).status,200);
+    const other={...note,patientId:state.patients[1].id,requestId:crypto.randomUUID()};
+    await api('action',caregiver,other);
+    assert.equal((await api('action',patient,{type:'ackNote',noteId:other.requestId})).status,400);
+    assert.equal((await(await api('state',patient)).json()).journal.length,1);
+    assert.equal((await(await api('state',caregiver)).json()).journal.find(n=>n.id===note.requestId).ack.name,'Patient');
     await api('auth/logout',patient,{});assert.equal((await api('state',patient)).status,401);
     await api('auth/logout',caregiver,{});assert.equal((await api('state',caregiver)).status,401);
   }finally{proc.kill()}

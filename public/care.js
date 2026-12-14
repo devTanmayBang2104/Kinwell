@@ -1,3 +1,4 @@
+import {renderJournal} from './journal.js';
 import {accountForm,connectionForm} from './accounts.js';
 import {icon,mark} from './icons.js';
 import {renderView,openMedication,openDose} from './views.js';
@@ -6,7 +7,7 @@ const root=document.querySelector('#kinwell');
 export const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const e=escapeHtml;
 const nav=[
-  ['Workspace',[['overview','grid','Overview'],['timeline','calendar','Dose timeline'],['medications','pill','Medications'],['patients','users','Care circle']]],
+  ['Workspace',[['overview','grid','Overview'],['timeline','calendar','Dose timeline'],['medications','pill','Medications'],['patients','users','Care circle'],['journal','file','Care journal']]],
   ['Care tools',[['vitals','activity','Vitals & symptoms'],['inventory','box','Pill inventory'],['insights','chart','Adherence insights'],['reports','file','Doctor reports']]],
 ];
 const titles=Object.fromEntries(nav.flatMap(([,items])=>items.map(([id,,title])=>[id,title])));
@@ -56,7 +57,8 @@ function draw(){
   if(page==='overview')drawOverview(mount,app,syncBadge);
   else if(page==='timeline')drawTimeline(mount,app,true);
   else if(page==='settings')settings(mount);
-  else renderView(page,mount,app);
+  else if(page==='journal')renderJournal(mount,app);
+  else {renderView(page,mount,app);if(page==='patient'){const journal=document.createElement('section');mount.append(journal);renderJournal(journal,app,true)}}
   document.title=current+' · Kinwell';
   root.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>navigate(b.dataset.nav));
   const exitButton=document.createElement('button');exitButton.className='text-action';exitButton.textContent='Sign out';root.querySelector('.top-actions').append(exitButton);exitButton.onclick=async()=>{await api('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});location.assign('/')};
