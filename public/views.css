@@ -15,3 +15,9 @@
  .handoff-card { box-shadow:none; margin:1rem 0 }
  .handoff-card li,.handoff-card h2 { break-inside:avoid }
 }
+.handoff .page-heading p { display:block; max-width:none }
+.handoff-controls .primary { font-size:1rem }
+@media (max-width:620px) {
+  .handoff .page-heading { align-items:flex-start; flex-direction:column }
+  .handoff .page-heading .primary { font-size:1rem }
+}
