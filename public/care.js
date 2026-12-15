@@ -1,3 +1,4 @@
+import {renderHandoff} from './handoff.js';
 import {renderJournal} from './journal.js';
 import {accountForm,connectionForm} from './accounts.js';
 import {icon,mark} from './icons.js';
@@ -8,7 +9,7 @@ export const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<'
 const e=escapeHtml;
 const nav=[
   ['Workspace',[['overview','grid','Overview'],['timeline','calendar','Dose timeline'],['medications','pill','Medications'],['patients','users','Care circle'],['journal','file','Care journal']]],
-  ['Care tools',[['vitals','activity','Vitals & symptoms'],['inventory','box','Pill inventory'],['insights','chart','Adherence insights'],['reports','file','Doctor reports']]],
+  ['Care tools',[['handoff','users','Shift handoff'],['vitals','activity','Vitals & symptoms'],['inventory','box','Pill inventory'],['insights','chart','Adherence insights'],['reports','file','Doctor reports']]],
 ];
 const titles=Object.fromEntries(nav.flatMap(([,items])=>items.map(([id,,title])=>[id,title])));
 Object.assign(titles,{alerts:'Care alerts',settings:'Settings',patient:'Patient view'});
@@ -56,6 +57,7 @@ function draw(){
   const mount=document.getElementById('surface');
   if(page==='overview')drawOverview(mount,app,syncBadge);
   else if(page==='timeline')drawTimeline(mount,app,true);
+  else if(page==='handoff')renderHandoff(mount,app);
   else if(page==='settings')settings(mount);
   else if(page==='journal')renderJournal(mount,app);
   else {renderView(page,mount,app);if(page==='patient'){const journal=document.createElement('section');mount.append(journal);renderJournal(journal,app,true)}}
